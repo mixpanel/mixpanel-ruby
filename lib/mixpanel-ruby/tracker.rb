@@ -35,11 +35,6 @@ module Mixpanel
     # An instance of Mixpanel::Groups. Use this to send groups updates
     attr_reader :groups
 
-    # An instance of Mixpanel::Company. Use this on a tracker from
-    # #for_company to update that company's profile. On a tracker with no
-    # bound company its methods raise Mixpanel::CompanyRequiredError.
-    attr_reader :company
-
     # An instance of Mixpanel::Flags::LocalFlagsProvider. Use this for
     # client-side feature flag evaluation
     attr_reader :local_flags
@@ -47,9 +42,6 @@ module Mixpanel
     # An instance of Mixpanel::Flags::RemoteFlagsProvider. Use this for
     # server-side feature flag evaluation
     attr_reader :remote_flags
-
-    # The company this tracker is bound to by #for_company, or nil.
-    attr_reader :company_id
 
     # Takes your Mixpanel project token, as a string.
     #
@@ -85,14 +77,16 @@ module Mixpanel
     #
     # On a hierarchical groups project Mixpanel builds the distinct id from
     # $user_id and $company_id. Identify events and user profiles with a
-    # Mixpanel::Identity, and send group profile updates through #for_company:
+    # Mixpanel::Identity, and state the company on each group profile update
+    # as $company_id in optional_params:
     #
     #    tracker = Mixpanel::Tracker.new(YOUR_MIXPANEL_TOKEN, hierarchical_groups: true)
     #    user = Mixpanel::Identity.new(user_id: 'user_123', company_id: 'acme')
     #
     #    tracker.track(user, 'Signup')
     #    tracker.people.set(user, {'role' => 'admin'})
-    #    tracker.for_company('acme').company.set({'tier' => 'enterprise'})
+    #    tracker.groups.set('department', 'finance', {'floor' => 3}, nil, {'$company_id' => 'acme'})
+    #    tracker.groups.set('$company_id', 'acme', {'tier' => 'enterprise'}, nil, {'$company_id' => 'acme'})
     #
     # Events still accept a string distinct id and never refuse one, but one
     # that is not of the form <tt>$company:{company}|$user:{user}</tt> names a
@@ -110,7 +104,6 @@ module Mixpanel
 
       @people = People.new(token, error_handler, hierarchical_groups: hierarchical_groups, &block)
       @groups = Groups.new(token, error_handler, hierarchical_groups: hierarchical_groups, &block)
-      @company = Company.new(@groups)
 
       # Initialize local flags if config provided
       if local_flags_config
@@ -227,37 +220,6 @@ module Mixpanel
       super
     end
 
-    # Returns a new Tracker bound to the given company. Its #groups add a
-    # top-level $company_id to every group profile update, replacing any
-    # $company_id in optional_params, and its #company updates the company's
-    # own profile:
-    #
-    #    acme = tracker.for_company('acme')
-    #    acme.company.set(company_properties)
-    #    acme.groups.set('department', 'finance', department_properties)
-    #
-    # for_company is meant for writes that carry no identity: the company's
-    # own profile and custom group profiles. Send events and user profiles
-    # with a Mixpanel::Identity that names the company. Events from a bound
-    # tracker don't add the bound company.
-    #
-    # The returned tracker shares this tracker's consumer, error handler and
-    # feature flag providers, and this tracker is unchanged. Events are not
-    # affected, and user profile updates do not need it: a Mixpanel::Identity
-    # carries its own company. A user from another company raises
-    # Mixpanel::InvalidIdentityError on the returned tracker. Available on any tracker, but
-    # only hierarchical groups projects need it.
-    #
-    # Raises Mixpanel::InvalidIdentityError if company_id is nil or empty.
-    def for_company(company_id)
-      # Copy a string id so later changes to the caller's string do not move the bound company.
-      company_id = company_id.dup.freeze if company_id.is_a?(String)
-      bound_groups = @groups.for_company(company_id)
-      view = dup
-      view.bind_company(company_id, bound_groups, @people.for_company(company_id))
-      view
-    end
-
     # Creates a distinct_id alias. \Events and updates with an alias
     # will be considered by mixpanel to have the same source, and
     # refer to the same profile.
@@ -332,15 +294,6 @@ module Mixpanel
       data = Base64.urlsafe_encode64(raw_data.to_json)
 
       "#{endpoint}?data=#{data}&ip=1&img=1"
-    end
-
-    protected
-
-    def bind_company(company_id, groups, people)
-      @company_id = company_id
-      @groups = groups
-      @people = people
-      @company = Company.new(groups, company_id, hierarchical_groups: @hierarchical_groups)
     end
   end
 end

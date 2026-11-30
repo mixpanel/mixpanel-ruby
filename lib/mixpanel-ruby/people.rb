@@ -35,11 +35,9 @@ module Mixpanel
   #         'role' => 'admin'
   #     })
   #
-  # The company comes from the identity, or else the company the tracker is
-  # bound to by Tracker#for_company, or else a $company_id in optional_params,
-  # so these updates do not need Tracker#for_company. On a tracker bound with
-  # #for_company, a user from another company raises Mixpanel::InvalidIdentityError and sends
-  # nothing.
+  # The company comes from the identity, or else a $company_id in
+  # optional_params. With neither, the update raises
+  # Mixpanel::CompanyRequiredError and sends nothing.
   #
   # A distinct id, as a string or as an identity's distinct_id, must be one
   # Mixpanel built, of the form <tt>$company:{company}|$user:{user}</tt>. It
@@ -60,11 +58,10 @@ module Mixpanel
     #     tracker = Mixpanel::Tracker.new(YOUR_MIXPANEL_TOKEN)
     #     tracker.people # An instance of Mixpanel::People
     #
-    def initialize(token, error_handler=nil, hierarchical_groups: false, company_id: nil, &block)
+    def initialize(token, error_handler=nil, hierarchical_groups: false, &block)
       @token = token
       @error_handler = error_handler || ErrorHandler.new
       @hierarchical_groups = hierarchical_groups ? true : false
-      @company_id = company_id
 
       if block
         @sink = block
@@ -282,13 +279,6 @@ module Mixpanel
       ret
     end
 
-    # Returns a Mixpanel::People that refuses user profile updates for any
-    # company other than company_id, sharing this instance's consumer and
-    # error handler. The receiver is unchanged. Tracker#for_company uses it.
-    def for_company(company_id) # :nodoc:
-      People.new(@token, @error_handler, hierarchical_groups: @hierarchical_groups, company_id: company_id, &@sink)
-    end
-
     private
 
     # Sends a supported profile operation for a distinct id or a Mixpanel::Identity.
@@ -335,10 +325,9 @@ module Mixpanel
       end
       if identity.user_id.nil?
         raise InvalidIdentityError, "User profile updates require a user id, and #{identity} has none. " \
-          'Use tracker.for_company(company_id).company.set(properties) ' \
+          "Use tracker.groups.set('$company_id', company_id, properties, nil, {'$company_id' => company_id}) " \
           "to update the company's profile."
       end
-      require_bound_company(identity.company_id, identity.to_s)
       group_id = HierarchicalGroups.wire_id(identity.user_id)
       HierarchicalGroups.require_param_matches(optional_params, '$group_key', HierarchicalGroups::USER_ID_GROUP_KEY)
       HierarchicalGroups.require_param_matches(optional_params, '$group_id', group_id)
@@ -352,11 +341,9 @@ module Mixpanel
         operation => properties,
       }.merge(optional_params)
       message['$ip'] = ip if ip
-      # The identity's company, or else the bound company, wins over a
-      # $company_id in optional_params. With none of them, Groups#update raises
-      # Mixpanel::CompanyRequiredError.
-      company_id = identity.company_id || @company_id
-      message['$company_id'] = HierarchicalGroups.wire_id(company_id) unless company_id.nil?
+      # The identity's company wins over a $company_id in optional_params.
+      # With neither, Groups#update raises Mixpanel::CompanyRequiredError.
+      message['$company_id'] = HierarchicalGroups.wire_id(identity.company_id) unless identity.company_id.nil?
 
       @user_profiles.update(message)
     end
@@ -381,23 +368,12 @@ module Mixpanel
       end
     end
 
-    # A tracker bound with Tracker#for_company refuses a user from another
-    # company rather than silently updating that company's profile.
-    def require_bound_company(company_id, described)
-      return if company_id.nil? || @company_id.nil? || HierarchicalGroups.same_company?(company_id, @company_id)
-
-      raise InvalidIdentityError, "This tracker is bound to company #{@company_id.inspect}, but #{described} " \
-        "belongs to company #{company_id.inspect}. Update the user through a tracker for that " \
-        'company, or one without for_company.'
-    end
-
     # Sends a generic update message to the $user_id group profile its
     # combined $distinct_id names.
     def user_group_message_update(message)
       company_id, user_id = HierarchicalGroups.require_combined_distinct_id(message['$distinct_id'])
       HierarchicalGroups.require_consistent_with_combined_id(message['$distinct_id'], [company_id, user_id],
                                                              company_id: message['$company_id'])
-      require_bound_company(company_id, message['$distinct_id'].inspect)
       HierarchicalGroups.require_param_matches(message, '$group_key', HierarchicalGroups::USER_ID_GROUP_KEY)
       HierarchicalGroups.require_param_matches(message, '$group_id', user_id)
       group_message = message.reject { |key, _| key.to_s == '$distinct_id' }

@@ -25,6 +25,10 @@ describe 'Hierarchical groups' do
     identity(user_id: 'user_123', company_id: 'acme')
   end
 
+  def in_acme(params = {})
+    {'$company_id' => 'acme'}.merge(params)
+  end
+
   def last_type
     @log.last[0]
   end
@@ -776,52 +780,6 @@ describe 'Hierarchical groups' do
       expect { @legacy.people.set(user_in_acme, {'role' => 'admin'}) }.to raise_error(Mixpanel::InvalidIdentityError)
     end
 
-    it 'accepts a user from the bound company' do
-      @hg.for_company('acme').people.set(user_in_acme, {'role' => 'admin'})
-
-      expect(last_data['$company_id']).to eq('acme')
-    end
-
-    it 'refuses a user from another company on a bound tracker' do
-      bound = @hg.for_company('other')
-
-      expect { bound.people.set(user_in_acme, {'role' => 'admin'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /bound to company "other".*belongs to company "acme"/)
-      expect { bound.people.set('$company:acme|$user:user_123', {'role' => 'admin'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /belongs to company "acme"/)
-      expect(@log).to be_empty
-    end
-
-    it 'keeps the bound company when the caller changes its string afterwards' do
-      company_id = +'acme'
-      bound = @hg.for_company(company_id)
-      company_id.replace('other')
-
-      bound.company.set({'tier' => 'pro'})
-      expect(last_data['$group_id']).to eq('acme')
-      bound.people.set(user_in_acme, {'role' => 'admin'})
-      expect(last_data['$company_id']).to eq('acme')
-    end
-
-    it 'compares the bound company and the user company as strings' do
-      @hg.for_company(7).people.set(identity(user_id: 'user_123', company_id: '7'), {'role' => 'admin'})
-      expect(last_data['$company_id']).to eq('7')
-      @hg.for_company(7).people.set('$company:7|$user:user_123', {'role' => 'admin'})
-      expect(last_data['$company_id']).to eq('7')
-      @hg.for_company('7').people.set(identity(user_id: 1, company_id: 7), {'role' => 'admin'})
-      expect(last_data['$company_id']).to eq('7')
-      expect(last_data['$group_id']).to eq('1')
-      expect { @hg.for_company(8).people.set(identity(user_id: 1, company_id: 7), {'role' => 'admin'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /bound to company 8/)
-    end
-
-    it 'leaves the unbound tracker people unchanged' do
-      @hg.for_company('other')
-      @hg.people.set(user_in_acme, {'role' => 'admin'})
-
-      expect(last_data['$company_id']).to eq('acme')
-    end
-
     it 'lets the identity company win over a $company_id param' do
       @hg.people.set(user_in_acme, {'role' => 'admin'}, nil, {'$company_id' => 'other'})
 
@@ -838,20 +796,6 @@ describe 'Hierarchical groups' do
     it 'requires a company for a user without one and no $company_id param' do
       expect { @hg.people.set(identity(user_id: 'user_123'), {'role' => 'admin'}) }
         .to raise_error(Mixpanel::CompanyRequiredError)
-    end
-
-    it 'takes the company from a bound tracker for a user without one' do
-      @hg.for_company('acme').people.set(identity(user_id: 'user_123'), {'role' => 'admin'})
-
-      expect(last_type).to eq(:group_update)
-      expect(last_data['$group_id']).to eq('user_123')
-      expect(last_data['$company_id']).to eq('acme')
-    end
-
-    it 'lets the bound company win over a $company_id param' do
-      @hg.for_company('acme').people.set(identity(user_id: 'user_123'), {'role' => 'admin'}, nil, {'$company_id' => 'other'})
-
-      expect(last_data['$company_id']).to eq('acme')
     end
 
     it 'does not count an empty $company_id param as a company' do
@@ -953,43 +897,38 @@ describe 'Hierarchical groups' do
 
     it 'rejects a company-only identity and points at the company profile' do
       expect { @hg.people.set(identity(company_id: 'acme'), {'tier' => 'ent'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /for_company\(company_id\)\.company\.set/)
+        .to raise_error(Mixpanel::InvalidIdentityError, /tracker\.groups\.set\('\$company_id', company_id/)
     end
 
-    it 'keeps $add and $append refused on a company-bound tracker' do
-      expect { @hg.for_company('acme').people.increment('user_123', {'logins' => 1}) }
-        .to raise_error(Mixpanel::UnsupportedOperationError)
-    end
+
   end
 
   describe 'group profiles' do
-    it 'adds a top-level $company_id when bound to a company' do
-      @hg.for_company('acme').groups.set('department', 'finance', {'plan' => 'enterprise'})
+    it 'sends the $company_id param as a top-level $company_id' do
+      @hg.groups.set('department', 'finance', {'plan' => 'enterprise'}, nil, in_acme)
 
-      expect(last_data['$company_id']).to eq('acme')
-      expect(last_data['$group_key']).to eq('department')
-      expect(last_data['$group_id']).to eq('finance')
-      expect(last_data['$set']).not_to have_key('$company_id')
+      expect(last_type).to eq(:group_update)
+      expect(last_data).to eq('$token' => token, '$time' => (@time_now.to_f * 1000).to_i,
+                              '$group_key' => 'department', '$group_id' => 'finance',
+                              '$set' => {'plan' => 'enterprise'}, '$company_id' => 'acme')
     end
 
     it 'gives user and company profiles bare group ids' do
-      acme = @hg.for_company('acme')
-
-      acme.groups.set('$user_id', 'user_123', {'role' => 'admin'})
+      @hg.groups.set('$user_id', 'user_123', {'role' => 'admin'}, nil, in_acme)
       expect(last_data).to include('$group_key' => '$user_id', '$group_id' => 'user_123', '$company_id' => 'acme')
 
-      acme.groups.set('$company_id', 'acme', {'tier' => 'ent'})
+      @hg.groups.set('$company_id', 'acme', {'tier' => 'ent'}, nil, in_acme)
       expect(last_data).to include('$group_key' => '$company_id', '$group_id' => 'acme', '$company_id' => 'acme')
     end
 
-    it 'adds the company to every group operation' do
-      groups = @hg.for_company('acme').groups
-      groups.set('department', 'finance', {'plan' => 'enterprise'})
-      groups.set_once('department', 'finance', {'plan' => 'enterprise'})
-      groups.delete_group('department', 'finance')
-      groups.remove('department', 'finance', {'plan' => 'enterprise'})
-      groups.union('department', 'finance', {'tags' => ['a']})
-      groups.unset('department', 'finance', 'plan')
+    it 'sends the company on every group operation' do
+      groups = @hg.groups
+      groups.set('department', 'finance', {'plan' => 'enterprise'}, nil, in_acme)
+      groups.set_once('department', 'finance', {'plan' => 'enterprise'}, nil, in_acme)
+      groups.delete_group('department', 'finance', in_acme)
+      groups.remove('department', 'finance', {'plan' => 'enterprise'}, nil, in_acme)
+      groups.union('department', 'finance', {'tags' => ['a']}, nil, in_acme)
+      groups.unset('department', 'finance', 'plan', nil, in_acme)
 
       expect(@log.length).to eq(6)
       @log.each { |_, message| expect(message['data']['$company_id']).to eq('acme') }
@@ -997,7 +936,7 @@ describe 'Hierarchical groups' do
 
     it 'requires a company on a hierarchical tracker' do
       expect { @hg.groups.set('department', 'finance', {'plan' => 'enterprise'}) }
-        .to raise_error(Mixpanel::CompanyRequiredError, /for_company/)
+        .to raise_error(Mixpanel::CompanyRequiredError, /\$company_id.*optional_params/)
       expect(@log).to be_empty
     end
 
@@ -1025,7 +964,9 @@ describe 'Hierarchical groups' do
 
     it 'sends a valid $company_id param as a string' do
       @hg.groups.set('department', 'finance', {'plan' => 'x'}, nil, {'$company_id' => 7})
-      expect(last_data['$company_id']).to eq('7')
+      expect(last_data['$company_id']).to eql('7')
+      @hg.groups.set('department', 'finance', {'plan' => 'x'}, nil, {'$company_id' => 0})
+      expect(last_data['$company_id']).to eql('0')
       @hg.groups.set('department', 'finance', {'plan' => 'x'}, nil, {'$company_id' => ' acme '})
       expect(last_data['$company_id']).to eq(' acme ')
     end
@@ -1037,12 +978,6 @@ describe 'Hierarchical groups' do
       expect(last_data['$company_id']).to eq('  ')
     end
 
-    it 'lets for_company win over a $company_id param' do
-      @hg.for_company('acme').groups.set('department', 'finance', {'plan' => 'x'}, nil, {'$company_id' => 'other'})
-
-      expect(last_data['$company_id']).to eq('acme')
-    end
-
     it 'leaves legacy groups unchanged' do
       @legacy.groups.set('company', 'Acme Inc.', {'plan' => 'x'})
 
@@ -1051,50 +986,54 @@ describe 'Hierarchical groups' do
     end
 
     it 'raises for an unsupported group operation' do
-      groups = @hg.for_company('acme').groups
+      groups = @hg.groups
 
       %w[$add $append $merge].each do |operation|
-        expect { groups.update('$group_key' => 'company', '$group_id' => 'acme', operation => {'seats' => 1}) }
+        expect { groups.update('$group_key' => 'company', '$group_id' => 'acme', '$company_id' => 'acme',
+                               operation => {'seats' => 1}) }
           .to raise_error(Mixpanel::UnsupportedOperationError, /#{Regexp.escape(operation)}/)
       end
       expect(@log).to be_empty
     end
 
     it 'raises for any group operation outside the supported six' do
-      groups = @hg.for_company('acme').groups
+      groups = @hg.groups
 
       %w[$increment $foo].each do |operation|
-        expect { groups.update('$group_key' => 'company', '$group_id' => 'acme', operation => {'seats' => 1}) }
+        expect { groups.update('$group_key' => 'company', '$group_id' => 'acme', '$company_id' => 'acme',
+                               operation => {'seats' => 1}) }
           .to raise_error(Mixpanel::UnsupportedOperationError, /#{Regexp.escape(operation)}/)
       end
       expect(@log).to be_empty
     end
 
     it 'allows non-operation keys in a group update' do
-      @hg.for_company('acme').groups.update('$group_key' => 'company', '$group_id' => 'acme',
-                                            '$set' => {'seats' => 1}, '$token' => token, '$time' => 1,
-                                            '$ip' => '1.2.3.4', '$ignore_time' => true,
-                                            '$mp_metadata' => {}, '$company_id' => 'acme')
+      @hg.groups.update('$group_key' => 'company', '$group_id' => 'acme',
+                        '$set' => {'seats' => 1}, '$token' => token, '$time' => 1,
+                        '$ip' => '1.2.3.4', '$ignore_time' => true,
+                        '$mp_metadata' => {}, '$company_id' => 'acme')
       expect(last_type).to eq(:group_update)
       expect(last_data['$set']).to eq('seats' => 1)
     end
 
     it 'refuses $ignore_alias and $distinct_id on a group or company update' do
-      acme = @hg.for_company('acme')
+      groups = @hg.groups
       [{'$ignore_alias' => true}, {:$ignore_alias => false}].each do |params|
-        expect { acme.groups.set('department', 'finance', {'a' => 1}, nil, params) }
+        expect { groups.set('department', 'finance', {'a' => 1}, nil, in_acme(params)) }
           .to raise_error(Mixpanel::UnsupportedOperationError, /\$ignore_alias/)
-        expect { acme.company.set({'a' => 1}, nil, params) }.to raise_error(Mixpanel::UnsupportedOperationError, /\$ignore_alias/)
-        expect { @hg.groups.delete_group('department', 'finance', params.merge('$company_id' => 'acme')) }
+        expect { groups.set('$company_id', 'acme', {'a' => 1}, nil, in_acme(params)) }
+          .to raise_error(Mixpanel::UnsupportedOperationError, /\$ignore_alias/)
+        expect { groups.delete_group('department', 'finance', in_acme(params)) }
           .to raise_error(Mixpanel::UnsupportedOperationError, /\$ignore_alias/)
       end
       [{'$distinct_id' => 'x'}, {:$distinct_id => 'x'}].each do |params|
-        expect { acme.groups.set('department', 'finance', {'a' => 1}, nil, params) }
+        expect { groups.set('department', 'finance', {'a' => 1}, nil, in_acme(params)) }
           .to raise_error(Mixpanel::UnsupportedOperationError, /\$distinct_id/)
-        expect { acme.company.delete(params) }.to raise_error(Mixpanel::UnsupportedOperationError, /\$distinct_id/)
+        expect { groups.delete_group('$company_id', 'acme', in_acme(params)) }
+          .to raise_error(Mixpanel::UnsupportedOperationError, /\$distinct_id/)
       end
-      expect { acme.groups.update('$group_key' => 'department', '$group_id' => 'finance', '$set' => {'a' => 1},
-                                  '$distinct_id' => 'x') }
+      expect { groups.update('$group_key' => 'department', '$group_id' => 'finance', '$set' => {'a' => 1},
+                             '$distinct_id' => 'x', '$company_id' => 'acme') }
         .to raise_error(Mixpanel::UnsupportedOperationError, /\$distinct_id/)
     end
 
@@ -1123,217 +1062,64 @@ describe 'Hierarchical groups' do
     end
 
     it 'sends the supported group operations' do
-      groups = @hg.for_company('acme').groups
+      groups = @hg.groups
 
-      groups.set('department', 'finance', {'seats' => 1})
-      groups.set_once('department', 'finance', {'seats' => 1})
-      groups.unset('department', 'finance', 'seats')
-      groups.union('department', 'finance', {'tags' => ['a']})
-      groups.remove('department', 'finance', {'seats' => 1})
-      groups.delete_group('department', 'finance')
+      groups.set('department', 'finance', {'seats' => 1}, nil, in_acme)
+      groups.set_once('department', 'finance', {'seats' => 1}, nil, in_acme)
+      groups.unset('department', 'finance', 'seats', nil, in_acme)
+      groups.union('department', 'finance', {'tags' => ['a']}, nil, in_acme)
+      groups.remove('department', 'finance', {'seats' => 1}, nil, in_acme)
+      groups.delete_group('department', 'finance', in_acme)
       expect(@log.length).to eq(6)
     end
 
-    it 'refuses a company group whose id differs from the bound company' do
-      groups = @hg.for_company('acme').groups
-
-      expect { groups.set('$company_id', 'globex', {'plan' => 'pro'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /\$company_id=globex does not match company acme.*for_company\(globex\)\.company/)
-      expect { groups.set_once('$company_id', 'globex', {'plan' => 'pro'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { groups.unset('$company_id', 'globex', 'plan') }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { groups.union('$company_id', 'globex', {'tags' => ['a']}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { groups.remove('$company_id', 'globex', {'tags' => 'a'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { groups.delete_group('$company_id', 'globex') }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect(@log).to be_empty
-    end
-
     it 'refuses a company group whose id differs from the $company_id param' do
-      expect { @hg.groups.set('$company_id', 'globex', {'plan' => 'pro'}, nil, {'$company_id' => 'acme'}) }
+      groups = @hg.groups
+
+      expect { groups.set('$company_id', 'globex', {'plan' => 'pro'}, nil, in_acme) }
         .to raise_error(Mixpanel::InvalidIdentityError, /\$company_id=globex does not match company acme/)
+      expect { groups.set_once('$company_id', 'globex', {'plan' => 'pro'}, nil, in_acme) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.unset('$company_id', 'globex', 'plan', nil, in_acme) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.union('$company_id', 'globex', {'tags' => ['a']}, nil, in_acme) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.remove('$company_id', 'globex', {'tags' => 'a'}, nil, in_acme) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.delete_group('$company_id', 'globex', in_acme) }.to raise_error(Mixpanel::InvalidIdentityError)
       expect(@log).to be_empty
     end
 
     it 'refuses a generic company group update whose id differs from its company' do
-      expect { @hg.for_company('acme').groups.update('$group_key' => '$company_id', '$group_id' => 'globex',
-                                                     '$set' => {'plan' => 'pro'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, /\$company_id=globex does not match company acme/)
       expect { @hg.groups.update('$group_key' => '$company_id', '$group_id' => 'globex',
                                  '$set' => {'plan' => 'pro'}, '$company_id' => 'acme') }
         .to raise_error(Mixpanel::InvalidIdentityError, /\$company_id=globex does not match company acme/)
       expect(@log).to be_empty
     end
 
-    it 'sends a company group whose id matches the bound company' do
-      @hg.for_company('acme').groups.set('$company_id', 'acme', {'plan' => 'pro'})
+    it 'sends a company profile with the company stated as group id and as $company_id' do
+      @hg.groups.set('$company_id', 'acme', {'plan' => 'pro'}, nil, in_acme)
 
       expect(last_data).to eq('$token' => token, '$time' => (@time_now.to_f * 1000).to_i,
                               '$group_key' => '$company_id', '$group_id' => 'acme',
                               '$set' => {'plan' => 'pro'}, '$company_id' => 'acme')
     end
 
+    it 'does not take the company from the group id of a company profile' do
+      expect { @hg.groups.set('$company_id', 'acme', {'plan' => 'pro'}) }
+        .to raise_error(Mixpanel::CompanyRequiredError, /\$company_id.*optional_params/)
+      expect { @hg.groups.delete_group('$company_id', 'acme') }.to raise_error(Mixpanel::CompanyRequiredError)
+      expect(@log).to be_empty
+    end
+
     it 'compares a company group id and its company as strings' do
-      @hg.for_company(7).groups.set('$company_id', '7', {'plan' => 'pro'})
+      @hg.groups.set('$company_id', '7', {'plan' => 'pro'}, nil, {'$company_id' => 7})
       expect(last_data).to include('$group_id' => '7', '$company_id' => '7')
 
-      @hg.for_company('7').groups.set('$company_id', 7, {'plan' => 'pro'})
+      @hg.groups.set('$company_id', 7, {'plan' => 'pro'}, nil, {'$company_id' => '7'})
       expect(last_data).to include('$group_id' => 7, '$company_id' => '7')
     end
 
     it 'sends a mismatched company group unchanged without hierarchical groups' do
-      @legacy.for_company('acme').groups.set('$company_id', 'globex', {'plan' => 'pro'})
+      @legacy.groups.set('$company_id', 'globex', {'plan' => 'pro'}, nil, in_acme)
 
       expect(last_data).to include('$group_key' => '$company_id', '$group_id' => 'globex', '$company_id' => 'acme')
-    end
-  end
-
-  describe 'for_company' do
-    it 'rejects an empty company' do
-      expect { @hg.for_company('') }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { @hg.for_company(nil) }.to raise_error(Mixpanel::InvalidIdentityError)
-    end
-
-    it 'rejects a company of only whitespace on both kinds of tracker' do
-      ['  ', ' ', "\t"].each do |company_id|
-        expect { @hg.for_company(company_id) }.to raise_error(Mixpanel::InvalidIdentityError, /company_id/)
-        expect { @legacy.for_company(company_id) }.to raise_error(Mixpanel::InvalidIdentityError, /company_id/)
-      end
-    end
-
-    it 'rejects a company containing a | on a hierarchical groups tracker only' do
-      expect { @hg.for_company('a|b') }.to raise_error(Mixpanel::InvalidIdentityError, /must not contain '\|'/)
-      expect { @legacy.for_company('a|b') }.not_to raise_error
-    end
-
-    it 'sends an Integer bound company as a string' do
-      @hg.for_company(3190317).groups.set('department', 'finance', {'plan' => 'x'})
-      expect(last_data['$company_id']).to eq('3190317')
-    end
-
-    it 'accepts Integer companies, including 0' do
-      [0, 7].each do |company_id|
-        @hg.for_company(company_id).company.set({'tier' => 'pro'})
-        expect(last_data['$company_id']).to eq(company_id.to_s)
-        expect(last_data['$group_id']).to eq(company_id.to_s)
-      end
-    end
-
-    it 'rejects companies that are not a String or an Integer' do
-      [true, false, 1.5, ['acme'], {'id' => 'acme'}, :acme].each do |company_id|
-        expect { @hg.for_company(company_id) }.to raise_error(Mixpanel::InvalidIdentityError, /company_id/)
-      end
-    end
-
-    it 'returns a new tracker and leaves the receiver unchanged' do
-      acme = @hg.for_company('acme')
-
-      expect(acme).to be_a(Mixpanel::Tracker)
-      expect(acme).not_to equal(@hg)
-      expect(acme.company_id).to eq('acme')
-      expect(@hg.company_id).to be_nil
-      expect { @hg.groups.set('department', 'finance', {}) }.to raise_error(Mixpanel::CompanyRequiredError)
-    end
-
-    it 'shares the consumer, error handler and flag providers' do
-      sent = []
-      handler = Mixpanel::ErrorHandler.new
-      tracker = Mixpanel::Tracker.new(token, handler, hierarchical_groups: true,
-                                      local_flags_config: {}, remote_flags_config: {}) do |type, message|
-        sent << type
-        raise Mixpanel::ConnectionError, 'down' if type == :group_update
-      end
-      acme = tracker.for_company('acme')
-
-      expect(acme.local_flags).to equal(tracker.local_flags)
-      expect(acme.remote_flags).to equal(tracker.remote_flags)
-
-      expect(handler).to receive(:handle).with(instance_of(Mixpanel::ConnectionError))
-      acme.track(user_in_acme, 'Signup')
-      expect(acme.groups.set('department', 'finance', {})).to be false
-      expect(sent).to eq([:event, :group_update])
-    end
-
-    it 'sends an Integer bound company as a string on legacy and hierarchical groups trackers' do
-      @legacy.for_company(42).groups.set('department', 'finance', {'plan' => 'x'})
-      expect(last_data['$company_id']).to eql('42')
-      @legacy.for_company(42).company.set({'tier' => 'pro'})
-      expect(last_data).to include('$group_key' => '$company_id')
-      expect(last_data['$group_id']).to eql('42')
-      expect(last_data['$company_id']).to eql('42')
-
-      @hg.for_company(42).groups.set('department', 'finance', {'plan' => 'x'})
-      expect(last_data['$company_id']).to eql('42')
-      @hg.for_company(42).company.set({'tier' => 'pro'})
-      expect(last_data['$group_id']).to eql('42')
-      expect(last_data['$company_id']).to eql('42')
-    end
-
-    it 'works on a legacy tracker' do
-      @legacy.for_company('acme').groups.set('company', 'acme', {'plan' => 'x'})
-
-      expect(last_data['$company_id']).to eq('acme')
-    end
-  end
-
-  describe 'company profile' do
-    def company_and_group_calls
-      [
-        [->(c) { c.set({'tier' => 'enterprise'}) },
-         ->(g) { g.set('$company_id', 'acme', {'tier' => 'enterprise'}) }],
-        [->(c) { c.set({'tier' => 'enterprise'}, '1.2.3.4', {'$ignore_time' => true}) },
-         ->(g) { g.set('$company_id', 'acme', {'tier' => 'enterprise'}, '1.2.3.4', {'$ignore_time' => true}) }],
-        [->(c) { c.set_once({'First Seen' => DateTime.new(2024, 1, 2, 3, 4, 5)}) },
-         ->(g) { g.set_once('$company_id', 'acme', {'First Seen' => DateTime.new(2024, 1, 2, 3, 4, 5)}) }],
-        [->(c) { c.remove({'Products' => 'legacy'}) },
-         ->(g) { g.remove('$company_id', 'acme', {'Products' => 'legacy'}) }],
-        [->(c) { c.union({'Products' => ['analytics']}) },
-         ->(g) { g.union('$company_id', 'acme', {'Products' => ['analytics']}) }],
-        [->(c) { c.unset('Overdue Since') },
-         ->(g) { g.unset('$company_id', 'acme', 'Overdue Since') }],
-        [->(c) { c.unset(['Overdue Since', 'Paid Date'], nil, {'$ignore_time' => true}) },
-         ->(g) { g.unset('$company_id', 'acme', ['Overdue Since', 'Paid Date'], nil, {'$ignore_time' => true}) }],
-        [->(c) { c.delete },
-         ->(g) { g.delete_group('$company_id', 'acme') }],
-        [->(c) { c.delete({'$ignore_time' => true}) },
-         ->(g) { g.delete_group('$company_id', 'acme', {'$ignore_time' => true}) }],
-      ]
-    end
-
-    [true, false].each do |hierarchical_groups|
-      it "sends exactly what the matching group call sends (hierarchical_groups: #{hierarchical_groups})" do
-        sent = []
-        tracker = Mixpanel::Tracker.new(token, hierarchical_groups: hierarchical_groups) do |type, message|
-          sent << [type, message]
-        end
-        acme = tracker.for_company('acme')
-
-        company_and_group_calls.each do |company_call, group_call|
-          sent.clear
-          expect(company_call.call(acme.company)).to be true
-          group_call.call(acme.groups)
-
-          expect(sent.length).to eq(2)
-          expect(sent[0]).to eq(sent[1])
-          expect(sent[0][0]).to eq(:group_update)
-        end
-      end
-
-      it "raises without a bound company (hierarchical_groups: #{hierarchical_groups})" do
-        tracker = hierarchical_groups ? @hg : @legacy
-
-        company_and_group_calls.each do |company_call, _|
-          expect { company_call.call(tracker.company) }
-            .to raise_error(Mixpanel::CompanyRequiredError, /for_company/)
-        end
-        expect(@log).to be_empty
-      end
-    end
-
-    it 'leaves the receiver of for_company unbound' do
-      acme = @hg.for_company('acme')
-      acme.company.set({'tier' => 'enterprise'})
-
-      expect(last_data).to include('$group_key' => '$company_id', '$group_id' => 'acme', '$company_id' => 'acme')
-      expect { @hg.company.set({'tier' => 'enterprise'}) }.to raise_error(Mixpanel::CompanyRequiredError)
     end
   end
 
@@ -1344,7 +1130,6 @@ describe 'Hierarchical groups' do
     end
 
     it 'refuses a $group_id, $group_key or $token param naming another user profile' do
-      acme = @hg.for_company('acme')
       [user_in_acme, '$company:acme|$user:user_123'].each do |user|
         expect { @hg.people.set(user, {'role' => 'admin'}, nil, {'$group_id' => 'u2'}) }
           .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_id', 'u2', 'user_123'))
@@ -1354,8 +1139,6 @@ describe 'Hierarchical groups' do
           .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_key', 'department', '$user_id'))
         expect { @hg.people.set(user, {'role' => 'admin'}, nil, {'$token' => 'OTHER'}) }
           .to raise_error(Mixpanel::InvalidIdentityError, retarget('$token', 'OTHER', token))
-        expect { acme.people.set_once(user, {'role' => 'admin'}, nil, {'$group_id' => 'u2'}) }
-          .to raise_error(Mixpanel::InvalidIdentityError, /\$group_id "u2"/)
       end
       # With user_id == company_id, a $group_key param would turn a user delete into a company delete.
       expect { @hg.people.delete_user(identity(user_id: 'acme', company_id: 'acme'), {'$group_key' => '$company_id'}) }
@@ -1384,30 +1167,28 @@ describe 'Hierarchical groups' do
     end
 
     it 'refuses a group or company param naming another group or token' do
-      acme = @hg.for_company('acme')
-      expect { acme.groups.set('dept', 'fin', {'a' => 1}, nil, {'$group_id' => 'other'}) }
+      groups = @hg.groups
+      expect { groups.set('dept', 'fin', {'a' => 1}, nil, in_acme('$group_id' => 'other')) }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_id', 'other', 'fin'))
-      expect { acme.groups.set_once('dept', 'fin', {'a' => 1}, nil, {'$group_key' => 'team'}) }
+      expect { groups.set_once('dept', 'fin', {'a' => 1}, nil, in_acme('$group_key' => 'team')) }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_key', 'team', 'dept'))
-      expect { acme.groups.remove('dept', 'fin', {'a' => 1}, nil, {'$group_id' => 'other'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { acme.groups.union('dept', 'fin', {'a' => [1]}, nil, {'$group_id' => 'other'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { acme.groups.unset('dept', 'fin', ['a'], nil, {'$group_id' => 'other'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { acme.groups.delete_group('dept', 'fin', {'$group_id' => 'other'}) }.to raise_error(Mixpanel::InvalidIdentityError)
-      expect { acme.groups.set('dept', 'fin', {'a' => 1}, nil, {'$token' => 'OTHER'}) }
+      expect { groups.remove('dept', 'fin', {'a' => 1}, nil, in_acme('$group_id' => 'other')) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.union('dept', 'fin', {'a' => [1]}, nil, in_acme('$group_id' => 'other')) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.unset('dept', 'fin', ['a'], nil, in_acme('$group_id' => 'other')) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.delete_group('dept', 'fin', in_acme('$group_id' => 'other')) }.to raise_error(Mixpanel::InvalidIdentityError)
+      expect { groups.set('dept', 'fin', {'a' => 1}, nil, in_acme('$token' => 'OTHER')) }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$token', 'OTHER', token))
-      expect { acme.groups.update('$group_key' => 'dept', '$group_id' => 'fin', '$set' => {}, '$token' => 'OTHER') }
+      expect { groups.update('$group_key' => 'dept', '$group_id' => 'fin', '$set' => {}, '$token' => 'OTHER',
+                             '$company_id' => 'acme') }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$token', 'OTHER', token))
-      expect { @hg.groups.set('dept', 'fin', {'a' => 1}, nil, {'$company_id' => 'acme', '$group_id' => 'other'}) }
-        .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_id', 'other', 'fin'))
-      expect { acme.company.set({'tier' => 'pro'}, nil, {'$group_id' => 'globex'}) }
+      expect { groups.set('$company_id', 'acme', {'tier' => 'pro'}, nil, in_acme('$group_id' => 'globex')) }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_id', 'globex', 'acme'))
-      expect { acme.company.delete({'$group_key' => '$user_id'}) }
+      expect { groups.delete_group('$company_id', 'acme', in_acme('$group_key' => '$user_id')) }
         .to raise_error(Mixpanel::InvalidIdentityError, retarget('$group_key', '$user_id', '$company_id'))
       expect(@log).to be_empty
     end
 
     it 'sends params equal to the message, and ordinary params, as before' do
-      acme = @hg.for_company('acme')
       matching = {'$group_key' => '$user_id', '$group_id' => 'user_123', '$token' => token,
                   '$ip' => '1.2.3.4', '$time' => 1234, '$ignore_time' => true}
       @hg.people.set(user_in_acme, {'role' => 'admin'}, nil, matching)
@@ -1421,9 +1202,10 @@ describe 'Hierarchical groups' do
       @hg.people.update('$distinct_id' => '$company:acme|$user:user_123', '$set' => {'a' => 1},
                         '$group_key' => '$user_id', '$group_id' => 'user_123', '$token' => token)
       expect(last_data).to include('$group_id' => 'user_123', '$token' => token)
-      acme.groups.set('dept', 'fin', {'a' => 1}, '1.2.3.4', {'$group_key' => 'dept', '$group_id' => 'fin', '$time' => 5})
+      @hg.groups.set('dept', 'fin', {'a' => 1}, '1.2.3.4',
+                     in_acme('$group_key' => 'dept', '$group_id' => 'fin', '$time' => 5))
       expect(last_data).to include('$group_key' => 'dept', '$group_id' => 'fin', '$time' => 5, '$ip' => '1.2.3.4')
-      acme.company.set({'tier' => 'pro'}, nil, {'$group_id' => 'acme', '$token' => token})
+      @hg.groups.set('$company_id', 'acme', {'tier' => 'pro'}, nil, in_acme('$group_id' => 'acme', '$token' => token))
       expect(last_data).to include('$group_key' => '$company_id', '$group_id' => 'acme')
     end
 
@@ -1444,15 +1226,13 @@ describe 'Hierarchical groups' do
       expect(last_data).to include('$group_id' => 'u2', '$unset' => ['role'])
       @hg.people.delete_user('$company:acme|$user:user_123', param.merge('$company_id' => 'acme'))
       expect(last_data).to include('$group_id' => 'u2', '$company_id' => 'acme', '$delete' => '')
-      @hg.for_company('acme').people.set('$company:acme|$user:user_123', {'a' => 1}, nil, param)
-      expect(last_data).to include('$group_id' => 'u2', '$company_id' => 'acme')
       combined = identity(distinct_id: '$company:acme|$user:user_123')
       @hg.people.set(combined, {'a' => 1}, nil, {'$distinct_id' => '$company:acme|$user:user_123'})
       expect(last_data).to include('$group_id' => 'user_123', '$company_id' => 'acme')
       @hg.people.set(user_in_acme, {'a' => 1}, nil, {'$distinct_id' => nil})
       expect(last_data).to include('$group_id' => 'user_123', '$company_id' => 'acme')
       expect(@log.map { |_, message| message['data'].keys }.flatten).not_to include('$distinct_id')
-      expect(@log.length).to eq(8)
+      expect(@log.length).to eq(7)
     end
 
     it 'refuses a $distinct_id param naming no user profile, another company or another group' do
@@ -1468,10 +1248,6 @@ describe 'Hierarchical groups' do
       end.to raise_error(Mixpanel::InvalidIdentityError, 'distinct_id $company:globex|$user:u2 names company globex, ' \
                                         'but $company_id is acme. Nothing sent')
       expect do
-        @hg.for_company('acme').people.set('$company:acme|$user:user_123', {'a' => 1}, nil,
-                                           {'$distinct_id' => '$company:globex|$user:u2'})
-      end.to raise_error(Mixpanel::InvalidIdentityError, /bound to company "acme", but .*user_id=u2.* belongs to company "globex"/)
-      expect do
         @hg.people.set('$company:acme|$user:user_123', {'a' => 1}, nil,
                        {'$distinct_id' => '$company:acme|$user:u2', '$group_id' => 'user_123'})
       end.to raise_error(Mixpanel::InvalidIdentityError, /\$group_id "user_123" does not match the message's \$group_id "u2"/)
@@ -1481,7 +1257,7 @@ describe 'Hierarchical groups' do
     it 'sends params naming another group or token unchanged without hierarchical groups' do
       @legacy.groups.set('dept', 'fin', {'a' => 1}, nil, {'$group_id' => 'other', '$token' => 'OTHER'})
       expect(last_data).to include('$group_id' => 'other', '$token' => 'OTHER')
-      @legacy.for_company('acme').company.set({'tier' => 'pro'}, nil, {'$group_id' => 'globex'})
+      @legacy.groups.set('$company_id', 'acme', {'tier' => 'pro'}, nil, {'$group_id' => 'globex'})
       expect(last_data).to include('$group_id' => 'globex')
       @legacy.people.set('user_123', {'role' => 'admin'}, nil, {'$distinct_id' => 'other', '$token' => 'OTHER'})
       expect(last_data).to include('$distinct_id' => 'other', '$token' => 'OTHER')
@@ -1513,11 +1289,10 @@ describe 'Hierarchical groups' do
         tracker.groups.unset('company', 'acme', 'plan', nil, params)
         tracker.groups.remove('company', 'acme', {'tags' => 'a'}, nil, params)
         tracker.groups.delete_group('company', 'acme', params)
-        tracker.for_company('acme').groups.set('company', 'acme', {'plan' => 'pro'})
       end
 
       legacy = capture(false, &calls)
-      expect(legacy.length).to eq(9)
+      expect(legacy.length).to eq(8)
       expect(capture(true, &calls)).to eq(legacy)
     end
 

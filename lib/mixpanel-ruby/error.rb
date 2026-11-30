@@ -23,7 +23,7 @@ module Mixpanel
 
   # Raised directly to the caller (never passed to the ErrorHandler) when a
   # hierarchical groups tracker builds a group profile update without
-  # knowing its company. Use Tracker#for_company to bind one.
+  # knowing its company. Pass it as $company_id in the call's optional_params.
   class CompanyRequiredError < MixpanelError
   end
 

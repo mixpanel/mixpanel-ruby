@@ -20,20 +20,19 @@ module Mixpanel
   #
   # Hierarchical groups projects require a top-level $company_id on every
   # group profile update, including the company's own profile and user
-  # profiles. Bind one with Tracker#for_company:
+  # profiles. State it on each call, as $company_id in optional_params:
   #
   #     tracker = Mixpanel::Tracker.new(YOUR_MIXPANEL_TOKEN, hierarchical_groups: true)
-  #     acme = tracker.for_company('acme')
-  #     acme.company.set(company_properties)
-  #     acme.groups.set('$user_id', 'user_123', user_properties)
-  #     acme.groups.set('department', 'finance', department_properties)
+  #     tracker.groups.set('department', 'finance', department_properties, nil, {'$company_id' => 'acme'})
+  #     # The company's own profile names the company twice
+  #     tracker.groups.set('$company_id', 'acme', company_properties, nil, {'$company_id' => 'acme'})
   #
-  # On a hierarchical groups tracker, an update with no bound company and no
-  # $company_id in optional_params raises Mixpanel::CompanyRequiredError,
-  # and a $company_id there that is not a String or an Integer, or is only
-  # whitespace, raises Mixpanel::InvalidIdentityError. A bound company is sent as a string.
+  # On a hierarchical groups tracker, an update with no $company_id in
+  # optional_params raises Mixpanel::CompanyRequiredError, and a $company_id
+  # there that is not a String or an Integer, is only whitespace, or contains
+  # a |, raises Mixpanel::InvalidIdentityError. The $company_id is sent as a string.
   # An update to group key '$company_id' whose group id is not that company
-  # raises Mixpanel::InvalidIdentityError; use Tracker#company to update a company profile.
+  # raises Mixpanel::InvalidIdentityError.
   class Groups
 
     # You likely won't need to instantiate instances of Mixpanel::Groups
@@ -42,12 +41,10 @@ module Mixpanel
     #     tracker = Mixpanel::Tracker.new(YOUR_MIXPANEL_TOKEN)
     #     tracker.groups # An instance of Mixpanel::Groups
     #
-    def initialize(token, error_handler=nil, hierarchical_groups: false, company_id: nil, &block)
+    def initialize(token, error_handler=nil, hierarchical_groups: false, &block)
       @token = token
       @error_handler = error_handler || ErrorHandler.new
       @hierarchical_groups = hierarchical_groups ? true : false
-      HierarchicalGroups.require_company_id(company_id, @hierarchical_groups) unless company_id.nil?
-      @company_id = company_id
 
       if block
         @sink = block
@@ -197,15 +194,12 @@ module Mixpanel
     # The \Mixpanel HTTP tracking API is documented at
     # https://mixpanel.com/help/reference/http
     #
-    # A bound company (see Tracker#for_company) is added as a top-level
-    # $company_id, replacing any $company_id in the message.
-    #
     # On a hierarchical groups tracker, raises Mixpanel::UnsupportedOperationError
     # for an operation /groups lacks (anything but $set, $set_once, $unset,
     # $union, $remove or $delete), Mixpanel::UnsupportedOperationError for a message with an
     # $ignore_alias or $distinct_id key, which /groups rejects, and
-    # Mixpanel::CompanyRequiredError if no company is bound and the message has
-    # no non-empty $company_id. It raises Mixpanel::InvalidIdentityError for a '$company_id'
+    # Mixpanel::CompanyRequiredError if the message has no non-empty
+    # $company_id. It raises Mixpanel::InvalidIdentityError for a '$company_id'
     # group whose $group_id differs (as a string) from that company, since the
     # top-level $company_id would win and update the other company's profile.
     def update(message)
@@ -223,30 +217,24 @@ module Mixpanel
         '$time' =>  (Time.now.to_f * 1000).to_i,
       }.merge(message)
 
-      message_company_id = message['$company_id']
-      HierarchicalGroups.require_valid_company_param(message_company_id) if @hierarchical_groups && @company_id.nil?
-      if @hierarchical_groups && @company_id.nil? && (message_company_id.nil? || message_company_id == '')
+      company_id = message['$company_id']
+      HierarchicalGroups.require_valid_company_param(company_id) if @hierarchical_groups
+      if @hierarchical_groups && (company_id.nil? || company_id == '')
         raise CompanyRequiredError, 'Group profile updates for hierarchical groups projects require a ' \
-          'company. Use tracker.for_company(company_id) to send them. Nothing to send for group ' \
+          "company. Pass it as {'$company_id' => company_id} in optional_params. Nothing to send for group " \
           "#{message['$group_key']}=#{message['$group_id']}"
       end
       # The top-level $company_id wins over $group_id for a company group, so a
       # mismatch would silently update the wrong company's profile.
-      company_id = @company_id.nil? ? message_company_id : @company_id
       if @hierarchical_groups && message['$group_key'] == '$company_id' &&
          !HierarchicalGroups.same_company?(company_id, message['$group_id'])
         raise InvalidIdentityError, "Group $company_id=#{message['$group_id']} does not match company #{company_id}. " \
-          "A company profile is updated through for_company(#{message['$group_id']}).company. Nothing sent"
+          "A company profile is updated with the same company as group id and as $company_id in optional_params. " \
+          'Nothing sent'
       end
-      # $company_id must be top-level, not inside the operation payload. It is
-      # always sent as a string.
-      if !@company_id.nil?
-        data['$company_id'] = HierarchicalGroups.wire_id(@company_id)
-      elsif @hierarchical_groups
-        # Mixpanel reads $company_id only as a string, so an Integer company
-        # given in optional_params is sent as one.
-        data['$company_id'] = HierarchicalGroups.wire_id(message_company_id)
-      end
+      # Mixpanel reads $company_id only as a string, so an Integer company
+      # given in optional_params is sent as one.
+      data['$company_id'] = HierarchicalGroups.wire_id(company_id) if @hierarchical_groups
 
       message = {'data' => data}
 
@@ -259,15 +247,6 @@ module Mixpanel
       end
 
       ret
-    end
-
-    # Returns a Mixpanel::Groups that adds a top-level $company_id to every
-    # group profile update it sends, sharing this instance's consumer and
-    # error handler. The receiver is unchanged. Tracker#for_company is the
-    # usual way to get one.
-    def for_company(company_id) # :nodoc:
-      HierarchicalGroups.require_company_id(company_id, @hierarchical_groups)
-      Groups.new(@token, @error_handler, hierarchical_groups: @hierarchical_groups, company_id: company_id, &@sink)
     end
 
     private
@@ -305,90 +284,6 @@ module Mixpanel
         ret[key] = value.respond_to?(:strftime) ? value.strftime('%Y-%m-%dT%H:%M:%S') : value
         ret
       end
-    end
-  end
-
-  # Updates the profile of the company a tracker is bound to by
-  # Tracker#for_company, so the company is named once. Use it through
-  # Tracker#company:
-  #
-  #     acme = tracker.for_company('acme')
-  #     acme.company.set({'tier' => 'enterprise'})
-  #
-  # Each method sends exactly what the matching Mixpanel::Groups method sends
-  # with group key '$company_id' and the bound company as group id, so the
-  # call above is the same as
-  #
-  #     acme.groups.set('$company_id', 'acme', {'tier' => 'enterprise'})
-  #
-  # On a tracker with no bound company, every method raises
-  # Mixpanel::CompanyRequiredError, with or without hierarchical groups.
-  class Company
-
-    # You won't need to instantiate instances of Mixpanel::Company
-    # directly. Use Tracker#company on a tracker from Tracker#for_company.
-    def initialize(groups, company_id=nil, hierarchical_groups: false)
-      @groups = groups
-      @company_id = company_id
-      @hierarchical_groups = hierarchical_groups ? true : false
-    end
-
-    # Sets properties on the company profile. See Mixpanel::Groups#set.
-    #
-    #    tracker.for_company('acme').company.set({'tier' => 'enterprise'})
-    def set(properties, ip=nil, optional_params={})
-      @groups.set('$company_id', bound_company_id, properties, ip, optional_params)
-    end
-
-    # Sets properties on the company profile only if they are not already
-    # present. See Mixpanel::Groups#set_once.
-    #
-    #    tracker.for_company('acme').company.set_once({'First Seen' => DateTime.now})
-    def set_once(properties, ip=nil, optional_params={})
-      @groups.set_once('$company_id', bound_company_id, properties, ip, optional_params)
-    end
-
-    # Removes a value from a list property of the company profile. See
-    # Mixpanel::Groups#remove.
-    #
-    #    tracker.for_company('acme').company.remove({'Products' => 'legacy'})
-    def remove(properties, ip=nil, optional_params={})
-      @groups.remove('$company_id', bound_company_id, properties, ip, optional_params)
-    end
-
-    # Set union on list valued properties of the company profile. See
-    # Mixpanel::Groups#union.
-    #
-    #    tracker.for_company('acme').company.union({'Products' => ['analytics']})
-    def union(properties, ip=nil, optional_params={})
-      @groups.union('$company_id', bound_company_id, properties, ip, optional_params)
-    end
-
-    # Removes properties and their values from the company profile. Takes a
-    # property name or an Array of them. See Mixpanel::Groups#unset.
-    #
-    #    tracker.for_company('acme').company.unset(['Overdue Since', 'Paid Date'])
-    def unset(properties, ip=nil, optional_params={})
-      @groups.unset('$company_id', bound_company_id, properties, ip, optional_params)
-    end
-
-    # Permanently deletes the company profile. See
-    # Mixpanel::Groups#delete_group.
-    #
-    #    tracker.for_company('acme').company.delete
-    def delete(optional_params={})
-      @groups.delete_group('$company_id', bound_company_id, optional_params)
-    end
-
-    private
-
-    def bound_company_id
-      if @company_id.nil?
-        raise CompanyRequiredError, 'Company profile updates require a company. ' \
-          'Use tracker.for_company(company_id).company to send them.'
-      end
-      # Always a string.
-      HierarchicalGroups.wire_id(@company_id)
     end
   end
 end

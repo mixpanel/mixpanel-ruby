@@ -295,8 +295,8 @@ module Mixpanel
       raise InvalidIdentityError, "#{name} must be a String or an Integer, not #{value.inspect}"
     end
 
-    # A bound company and an identity's company are the same company when
-    # they are equal as strings, so 7 and '7' match.
+    # Two company ids name the same company when they are equal as strings,
+    # so 7 and '7' match.
     def same_company?(a, b)
       a.to_s == b.to_s
     end
@@ -316,17 +316,6 @@ module Mixpanel
       return unless hierarchical_groups
       require_no_separator(identity.user_id, 'user_id')
       require_no_separator(identity.company_id, 'company_id')
-    end
-
-    # A company id bound by for_company. On a hierarchical groups project it
-    # must not contain a |, either.
-    def require_company_id(company_id, hierarchical_groups = false)
-      if company_id.nil? || (company_id.respond_to?(:empty?) && company_id.empty?)
-        raise InvalidIdentityError, 'company_id must be non-empty'
-      end
-      require_id_type(company_id, 'company_id')
-      require_not_blank(company_id, 'company_id')
-      require_no_separator(company_id, 'company_id') if hierarchical_groups
     end
   end
 end

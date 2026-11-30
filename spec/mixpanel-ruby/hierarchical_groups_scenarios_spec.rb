@@ -24,11 +24,14 @@ describe 'Hierarchical groups scenarios' do
     @credentials = Mixpanel::ServiceAccountCredentials.new('user', 'secret', '123')
     @hg = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true, &sink)
     @legacy = Mixpanel::Tracker.new(token, &sink)
-    @company = @hg.for_company(company_id)
   end
 
   def user
     Mixpanel::Identity.new(user_id: user_id, company_id: company_id)
+  end
+
+  def company_param
+    {'$company_id' => company_id}
   end
 
   def only_message
@@ -177,7 +180,7 @@ describe 'Hierarchical groups scenarios' do
   it 'Remove User Property' do
     # Mixpanel::People has no remove; the user profile is the $user_id group
     # profile within the company.
-    @company.groups.remove('$user_id', user_id, {'tags' => 'a'})
+    @hg.groups.remove('$user_id', user_id, {'tags' => 'a'}, nil, company_param)
 
     expect(expect_user_update('$remove')).to eq('tags' => 'a')
   end
@@ -219,37 +222,37 @@ describe 'Hierarchical groups scenarios' do
   # Company
 
   it 'Set Company Property' do
-    @company.groups.set('$company_id', company_id, {'tier' => 'enterprise'})
+    @hg.groups.set('$company_id', company_id, {'tier' => 'enterprise'}, nil, company_param)
 
     expect(expect_company_update('$set')).to eq('tier' => 'enterprise')
   end
 
   it 'Set Company Properties' do
-    @company.groups.set('$company_id', company_id, {'tier' => 'enterprise', 'seats' => 50})
+    @hg.groups.set('$company_id', company_id, {'tier' => 'enterprise', 'seats' => 50}, nil, company_param)
 
     expect(expect_company_update('$set')).to eq('tier' => 'enterprise', 'seats' => 50)
   end
 
   it 'Set Once Company Property' do
-    @company.groups.set_once('$company_id', company_id, {'founded' => 2001})
+    @hg.groups.set_once('$company_id', company_id, {'founded' => 2001}, nil, company_param)
 
     expect(expect_company_update('$set_once')).to eq('founded' => 2001)
   end
 
   it 'Union Company Property' do
-    @company.groups.union('$company_id', company_id, {'regions' => ['us', 'eu']})
+    @hg.groups.union('$company_id', company_id, {'regions' => ['us', 'eu']}, nil, company_param)
 
     expect(expect_company_update('$union')).to eq('regions' => ['us', 'eu'])
   end
 
   it 'Remove Company Property' do
-    @company.groups.remove('$company_id', company_id, {'regions' => 'eu'})
+    @hg.groups.remove('$company_id', company_id, {'regions' => 'eu'}, nil, company_param)
 
     expect(expect_company_update('$remove')).to eq('regions' => 'eu')
   end
 
   it 'Unset Company Property' do
-    @company.groups.unset('$company_id', company_id, 'tier')
+    @hg.groups.unset('$company_id', company_id, 'tier', nil, company_param)
 
     expect(expect_company_update('$unset')).to eq(['tier'])
   end
@@ -257,61 +260,61 @@ describe 'Hierarchical groups scenarios' do
   # Custom groups
 
   it "Set User's Custom Group" do
-    @company.people.set(user, {'team_id' => team_id})
+    @hg.people.set(user, {'team_id' => team_id})
 
     expect(expect_user_update('$set')).to eq('team_id' => team_id)
   end
 
   it "Remove User's Custom Group" do
-    @company.people.unset(user, 'team_id')
+    @hg.people.unset(user, 'team_id')
 
     expect(expect_user_update('$unset')).to eq(['team_id'])
   end
 
   it 'Set Custom Group Property' do
-    @company.groups.set('team_id', team_id, {'name' => 'Platform'})
+    @hg.groups.set('team_id', team_id, {'name' => 'Platform'}, nil, company_param)
 
     expect(expect_custom_group_update('$set')).to eq('name' => 'Platform')
   end
 
   it 'Set Custom Group Properties' do
-    @company.groups.set('team_id', team_id, {'name' => 'Platform', 'size' => 8})
+    @hg.groups.set('team_id', team_id, {'name' => 'Platform', 'size' => 8}, nil, company_param)
 
     expect(expect_custom_group_update('$set')).to eq('name' => 'Platform', 'size' => 8)
   end
 
   it 'Set Once Custom Group Property' do
-    @company.groups.set_once('team_id', team_id, {'created' => 'today'})
+    @hg.groups.set_once('team_id', team_id, {'created' => 'today'}, nil, company_param)
 
     expect(expect_custom_group_update('$set_once')).to eq('created' => 'today')
   end
 
   it 'Union Custom Group Property' do
-    @company.groups.union('team_id', team_id, {'tools' => ['git', 'ci']})
+    @hg.groups.union('team_id', team_id, {'tools' => ['git', 'ci']}, nil, company_param)
 
     expect(expect_custom_group_update('$union')).to eq('tools' => ['git', 'ci'])
   end
 
   it 'Remove Custom Group Property' do
-    @company.groups.remove('team_id', team_id, {'tools' => 'ci'})
+    @hg.groups.remove('team_id', team_id, {'tools' => 'ci'}, nil, company_param)
 
     expect(expect_custom_group_update('$remove')).to eq('tools' => 'ci')
   end
 
   it 'Unset Custom Group Property' do
-    @company.groups.unset('team_id', team_id, 'name')
+    @hg.groups.unset('team_id', team_id, 'name', nil, company_param)
 
     expect(expect_custom_group_update('$unset')).to eq(['name'])
   end
 
   it 'Delete Company' do
-    @company.groups.delete_group('$company_id', company_id)
+    @hg.groups.delete_group('$company_id', company_id, company_param)
 
     expect(expect_company_update('$delete')).to eq('')
   end
 
   it 'Delete Custom Group' do
-    @company.groups.delete_group('team_id', team_id)
+    @hg.groups.delete_group('team_id', team_id, company_param)
 
     expect(expect_custom_group_update('$delete')).to eq('')
   end
