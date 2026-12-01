@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.6.0](https://github.com/mixpanel/mixpanel-ruby/tree/v3.6.0) (2026-12-01)
+
+### Features
+- hierarchical groups support ([#176](https://github.com/mixpanel/mixpanel-ruby/pull/176))
+
+[Full Changelog](https://github.com/mixpanel/mixpanel-ruby/compare/v3.5.0...v3.6.0)
+
 ## [v3.5.0](https://github.com/mixpanel/mixpanel-ruby/tree/v3.5.0) (2026-11-23)
 
 ### Features
