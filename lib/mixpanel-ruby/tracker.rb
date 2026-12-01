@@ -67,11 +67,43 @@ module Mixpanel
     # - credentials: ServiceAccountCredentials for authentication (used for import and feature flags)
     # - local_flags_config: Configuration hash for local feature flags
     # - remote_flags_config: Configuration hash for remote feature flags
-    def initialize(token, error_handler=nil, credentials: nil, local_flags_config: nil, remote_flags_config: nil, &block)
-      super(token, error_handler, credentials: credentials, &block)
+    # - hierarchical_groups: true if the project uses hierarchical groups
+    #   (default false). This only adds validation; a message that is valid
+    #   either way is sent unchanged. Feature flag exposure events are the
+    #   exception: they are attributed by $user_id and $company_id from the
+    #   flag context.
+    #
+    # == Hierarchical groups
+    #
+    # On a hierarchical groups project Mixpanel builds the distinct id from
+    # $user_id and $company_id. Identify events and user profiles with a
+    # Mixpanel::Identity, and state the company on each group profile update
+    # as $company_id in optional_params:
+    #
+    #    tracker = Mixpanel::Tracker.new(YOUR_MIXPANEL_TOKEN, hierarchical_groups: true)
+    #    user = Mixpanel::Identity.new(user_id: 'user_123', company_id: 'acme')
+    #
+    #    tracker.track(user, 'Signup')
+    #    tracker.people.set(user, {'role' => 'admin'})
+    #    tracker.groups.set('department', 'finance', {'floor' => 3}, nil, {'$company_id' => 'acme'})
+    #    tracker.groups.set('$company_id', 'acme', {'tier' => 'enterprise'}, nil, {'$company_id' => 'acme'})
+    #
+    # Events still accept a string distinct id and never refuse one, but one
+    # that is not of the form <tt>$company:{company}|$user:{user}</tt> names a
+    # separate user that nothing reconciles later. User profile updates never
+    # go to /engage: they accept only an identity with a user and company, or
+    # a distinct id of that form, and raise Mixpanel::InvalidIdentityError for any other. User
+    # profiles support only set, set_once, unset, union and delete_user; see
+    # Mixpanel::People.
+    #
+    # Mistakes in the calling code raise Mixpanel::InvalidIdentityError,
+    # Mixpanel::UnsupportedOperationError or Mixpanel::CompanyRequiredError
+    # directly; they are not passed to the error handler.
+    def initialize(token, error_handler=nil, credentials: nil, local_flags_config: nil, remote_flags_config: nil, hierarchical_groups: false, &block)
+      super(token, error_handler, credentials: credentials, hierarchical_groups: hierarchical_groups, &block)
 
-      @people = People.new(token, error_handler, &block)
-      @groups = Groups.new(token, error_handler, &block)
+      @people = People.new(token, error_handler, hierarchical_groups: hierarchical_groups, &block)
+      @groups = Groups.new(token, error_handler, hierarchical_groups: hierarchical_groups, &block)
 
       # Initialize local flags if config provided
       if local_flags_config
@@ -80,7 +112,8 @@ module Mixpanel
           local_flags_config,
           method(:track),  # Pass bound method as callback
           error_handler || ErrorHandler.new,
-          credentials
+          credentials,
+          hierarchical_groups: hierarchical_groups
         )
       end
 
@@ -91,7 +124,8 @@ module Mixpanel
           remote_flags_config,
           method(:track),  # Pass bound method as callback
           error_handler || ErrorHandler.new,
-          credentials
+          credentials,
+          hierarchical_groups: hierarchical_groups
         )
       end
     end
@@ -114,6 +148,15 @@ module Mixpanel
     #         'Email Template' => 'Pretty Pink Welcome',
     #         'User Sign-up Cohort' => 'July 2013'
     #     })
+    #
+    # distinct_id may also be a Mixpanel::Identity, whose keys replace any
+    # caller-supplied values for the same keys in properties:
+    #
+    #     tracker.track(Mixpanel::Identity.new(user_id: '12345', company_id: 'acme'), 'Signup')
+    #
+    # Raises Mixpanel::InvalidIdentityError if the identity does not match the project, for
+    # example an identity with a company on a tracker created without
+    # hierarchical_groups: true.
     def track(distinct_id, event, properties={}, ip=nil)
       # This is here strictly to allow rdoc to include the relevant
       # documentation
@@ -146,6 +189,8 @@ module Mixpanel
     #     tracker.import("API_KEY", "12345", "Credit Card Declined", {
     #       'time' => 1310111365
     #     })
+    #
+    # Like #track, distinct_id may be a Mixpanel::Identity.
     def import(api_key, distinct_id, event, properties={}, ip=nil)
       # This is here strictly to allow rdoc to include the relevant
       # documentation
@@ -168,6 +213,7 @@ module Mixpanel
     #         'time' => 1369353600
     #     })
     #
+    # Like #track, distinct_id may be a Mixpanel::Identity.
     def import_events(distinct_id, event, properties={}, ip=nil)
       # This is here strictly to allow rdoc to include the relevant
       # documentation
@@ -184,7 +230,15 @@ module Mixpanel
     #
     # Alias requests are always sent synchronously, directly to
     # the \Mixpanel service, regardless of how the tracker is configured.
+    #
+    # On a hierarchical groups tracker, raises Mixpanel::UnsupportedOperationError
+    # before anything is sent.
     def alias(alias_id, real_id, events_endpoint=nil)
+      if @hierarchical_groups
+        raise UnsupportedOperationError, 'alias is not supported for hierarchical groups projects, ' \
+          'which identify a user by company and user id. Track with a ' \
+          'Mixpanel::Identity.new(user_id: ..., company_id: ...) instead.'
+      end
       consumer = Mixpanel::Consumer.new(events_endpoint)
       data = {
         'event' => '$create_alias',
@@ -225,14 +279,11 @@ module Mixpanel
     #     })
     #
     #     url == 'https://api.mixpanel.com/track/?data=[BASE_64_JSON_EVENT]&ip=1&img=1'
+    #
+    # Like #track, distinct_id may be a Mixpanel::Identity, and the event
+    # properties are built and checked the same way.
     def generate_tracking_url(distinct_id, event, properties={}, endpoint=nil)
-      properties = {
-        'distinct_id' => distinct_id,
-        'token' => @token,
-        'time' => (Time.now.to_f * 1000).to_i,
-        'mp_lib' => 'ruby',
-        '$lib_version' => Mixpanel::VERSION,
-      }.merge(properties)
+      properties = event_properties(distinct_id, properties)
 
       raw_data = {
         'event' => event,
