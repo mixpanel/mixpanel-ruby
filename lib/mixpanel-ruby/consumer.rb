@@ -56,7 +56,7 @@ module Mixpanel
   #     end
   #
   # Mixpanel::Consumer is the default consumer. It sends each message,
-  # as the message is recieved, directly to Mixpanel.
+  # as the message is received, directly to Mixpanel.
   class Consumer
 
     # Create a Mixpanel::Consumer. If you provide endpoint arguments,
