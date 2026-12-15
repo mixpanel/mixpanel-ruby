@@ -103,11 +103,11 @@ describe Mixpanel::Tracker do
     expect(url.host).to eq('api.mixpanel.com')
     expect(url.path).to eq('/track/')
 
-    parsed_query = CGI.parse(url.query)
-    expect(parsed_query['ip'][0]).to eq('1')
-    expect(parsed_query['img'][0]).to eq('1')
+    parsed_query = URI.decode_www_form(url.query).to_h
+    expect(parsed_query['ip']).to eq('1')
+    expect(parsed_query['img']).to eq('1')
 
-    data = JSON.parse(Base64.urlsafe_decode64(parsed_query['data'][0]))
+    data = JSON.parse(Base64.urlsafe_decode64(parsed_query['data']))
     expect(data).to eq(expected_data)
   end
 
