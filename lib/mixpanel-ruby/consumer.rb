@@ -52,7 +52,7 @@ module Mixpanel
   #     mixpanel = Mixpanel::Consumer
   #     while true
   #         message_json = @kestrel.get(ANALYTICS_QUEUE)
-  #         mixpanel.send!(*JSON.load(message_json))
+  #         mixpanel.send!(*JSON.parse(message_json))
   #     end
   #
   # Mixpanel::Consumer is the default consumer. It sends each message,
@@ -93,7 +93,7 @@ module Mixpanel
         :import => @import_endpoint,
       }[type]
 
-      decoded_message = JSON.load(message)
+      decoded_message = JSON.parse(message)
       api_key = decoded_message["api_key"]
 
       data = Base64.encode64(decoded_message["data"].to_json).gsub("\n", '')
@@ -281,7 +281,7 @@ module Mixpanel
       sent_messages = 0
       begin
         @buffers[type].each_slice(@max_length) do |chunk|
-          data = chunk.map {|message| JSON.load(message)['data'] }
+          data = chunk.map {|message| JSON.parse(message)['data'] }
           @sink.call(type, {'data' => data}.to_json)
           sent_messages += chunk.length
         end

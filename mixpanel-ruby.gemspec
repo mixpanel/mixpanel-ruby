@@ -15,7 +15,6 @@ spec = Gem::Specification.new do |spec|
   spec.required_ruby_version = '>= 3.0.0'
   spec.add_runtime_dependency 'mutex_m'
   spec.add_runtime_dependency "base64"
-  spec.add_runtime_dependency 'json', '>= 3.0'
   spec.add_runtime_dependency 'json-logic-rb', '~> 0.3'
 
   spec.add_development_dependency 'rake', '~> 13'
