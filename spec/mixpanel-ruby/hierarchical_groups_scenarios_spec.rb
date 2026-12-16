@@ -20,7 +20,7 @@ describe 'Hierarchical groups scenarios' do
     allow(Time).to receive(:now).and_return(Time.parse('Jun 6 1972, 16:23:04'))
 
     @log = []
-    sink = proc { |type, message| @log << [type, JSON.load(message)] }
+    sink = proc { |type, message| @log << [type, JSON.parse(message)] }
     @credentials = Mixpanel::ServiceAccountCredentials.new('user', 'secret', '123')
     @hg = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true, &sink)
     @legacy = Mixpanel::Tracker.new(token, &sink)

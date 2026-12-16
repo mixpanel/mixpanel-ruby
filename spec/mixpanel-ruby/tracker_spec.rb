@@ -125,7 +125,7 @@ describe Mixpanel::Tracker do
 
     message_urlencoded = body[/^data=(.*?)(?:&|$)/, 1]
     message_json = Base64.strict_decode64(CGI.unescape(message_urlencoded))
-    message = JSON.load(message_json)
+    message = JSON.parse(message_json)
     expect(message).to eq({
         'event' => 'TEST EVENT',
         'properties' => {
@@ -142,7 +142,7 @@ describe Mixpanel::Tracker do
   it 'should call a consumer block if one is given' do
     messages = []
     mixpanel = Mixpanel::Tracker.new('TEST TOKEN') do |type, message|
-      messages << [type, JSON.load(message)]
+      messages << [type, JSON.parse(message)]
     end
     mixpanel.track('ID', 'Event')
     mixpanel.import('API_KEY', 'ID', 'Import')
