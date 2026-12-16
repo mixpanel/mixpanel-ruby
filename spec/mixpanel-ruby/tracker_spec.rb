@@ -1,5 +1,4 @@
 require 'base64'
-require 'cgi'
 require 'json'
 require 'mixpanel-ruby'
 require 'uri'
@@ -124,7 +123,7 @@ describe Mixpanel::Tracker do
       with { |req| body = req.body }
 
     message_urlencoded = body[/^data=(.*?)(?:&|$)/, 1]
-    message_json = Base64.strict_decode64(CGI.unescape(message_urlencoded))
+    message_json = Base64.strict_decode64(URI.decode_www_form_component(message_urlencoded))
     message = JSON.parse(message_json)
     expect(message).to eq({
         'event' => 'TEST EVENT',
