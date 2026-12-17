@@ -12,7 +12,7 @@ describe Mixpanel::Events do
 
     @log = []
     @events = Mixpanel::Events.new('TEST TOKEN') do |type, message|
-      @log << [type, JSON.load(message)]
+      @log << [type, JSON.parse(message)]
     end
   end
 
@@ -80,7 +80,7 @@ describe Mixpanel::Events do
 
     # Create new Events instance with credentials in constructor
     events_with_creds = Mixpanel::Events.new('TEST TOKEN', nil, credentials: credentials) do |type, message|
-      @log << [type, JSON.load(message)]
+      @log << [type, JSON.parse(message)]
     end
 
     # New API: pass nil for api_key, credentials come from instance
@@ -111,7 +111,7 @@ describe Mixpanel::Events do
   it 'should raise ArgumentError when import is called without authentication' do
     # Create Events without credentials
     events = Mixpanel::Events.new('TEST TOKEN') do |type, message|
-      @log << [type, JSON.load(message)]
+      @log << [type, JSON.parse(message)]
     end
 
     # Try to import with nil api_key and no credentials
@@ -125,7 +125,7 @@ describe Mixpanel::Events do
       credentials = Mixpanel::ServiceAccountCredentials.new('test-user', 'test-secret', 'test-project-123')
 
       events_with_creds = Mixpanel::Events.new('TEST TOKEN', nil, credentials: credentials) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       # Clean API - no nil!
@@ -155,7 +155,7 @@ describe Mixpanel::Events do
 
     it 'should raise ArgumentError when called without constructor credentials' do
       events = Mixpanel::Events.new('TEST TOKEN') do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       expect {
@@ -185,7 +185,7 @@ describe Mixpanel::Events do
 
     it 'should warn when using deprecated api_key in import' do
       events = Mixpanel::Events.new('TEST TOKEN') do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       expect {
@@ -201,7 +201,7 @@ describe Mixpanel::Events do
     it 'should warn when using import(nil, ...) with credentials' do
       credentials = Mixpanel::ServiceAccountCredentials.new('user', 'secret', 'project')
       events = Mixpanel::Events.new('TEST TOKEN', nil, credentials: credentials) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       expect {
@@ -217,7 +217,7 @@ describe Mixpanel::Events do
     it 'should not warn when using import_events' do
       credentials = Mixpanel::ServiceAccountCredentials.new('user', 'secret', 'project')
       events = Mixpanel::Events.new('TEST TOKEN', nil, credentials: credentials) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       expect {

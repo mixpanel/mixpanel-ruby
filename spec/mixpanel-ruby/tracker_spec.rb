@@ -1,5 +1,4 @@
 require 'base64'
-require 'cgi'
 require 'json'
 require 'mixpanel-ruby'
 require 'uri'
@@ -103,11 +102,11 @@ describe Mixpanel::Tracker do
     expect(url.host).to eq('api.mixpanel.com')
     expect(url.path).to eq('/track/')
 
-    parsed_query = CGI.parse(url.query)
-    expect(parsed_query['ip'][0]).to eq('1')
-    expect(parsed_query['img'][0]).to eq('1')
+    parsed_query = URI.decode_www_form(url.query).to_h
+    expect(parsed_query['ip']).to eq('1')
+    expect(parsed_query['img']).to eq('1')
 
-    data = JSON.parse(Base64.urlsafe_decode64(parsed_query['data'][0]))
+    data = JSON.parse(Base64.urlsafe_decode64(parsed_query['data']))
     expect(data).to eq(expected_data)
   end
 
@@ -124,8 +123,8 @@ describe Mixpanel::Tracker do
       with { |req| body = req.body }
 
     message_urlencoded = body[/^data=(.*?)(?:&|$)/, 1]
-    message_json = Base64.strict_decode64(CGI.unescape(message_urlencoded))
-    message = JSON.load(message_json)
+    message_json = Base64.strict_decode64(URI.decode_www_form_component(message_urlencoded))
+    message = JSON.parse(message_json)
     expect(message).to eq({
         'event' => 'TEST EVENT',
         'properties' => {
@@ -142,7 +141,7 @@ describe Mixpanel::Tracker do
   it 'should call a consumer block if one is given' do
     messages = []
     mixpanel = Mixpanel::Tracker.new('TEST TOKEN') do |type, message|
-      messages << [type, JSON.load(message)]
+      messages << [type, JSON.parse(message)]
     end
     mixpanel.track('ID', 'Event')
     mixpanel.import('API_KEY', 'ID', 'Import')

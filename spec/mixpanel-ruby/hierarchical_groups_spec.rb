@@ -11,7 +11,7 @@ describe 'Hierarchical groups' do
     allow(Time).to receive(:now).and_return(@time_now)
 
     @log = []
-    sink = proc { |type, message| @log << [type, JSON.load(message)] }
+    sink = proc { |type, message| @log << [type, JSON.parse(message)] }
     @hg = Mixpanel::Tracker.new(token, hierarchical_groups: true, &sink)
     @legacy = Mixpanel::Tracker.new(token, &sink)
     @credentials = Mixpanel::ServiceAccountCredentials.new('user', 'secret', '123')
@@ -258,7 +258,7 @@ describe 'Hierarchical groups' do
 
     it 'imports a hierarchical event' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
       allow(tracker).to receive(:warn)
 
@@ -294,7 +294,7 @@ describe 'Hierarchical groups' do
 
     it 'refuses a combined distinct id whose $company_id or $user_id property differs' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
       combined = '$company:c6|$user:u6'
 
@@ -318,7 +318,7 @@ describe 'Hierarchical groups' do
     describe 'with a distinct_id property replacing the argument' do
       let(:tracker) do
         Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-          @log << [type, JSON.load(message)]
+          @log << [type, JSON.parse(message)]
         end
       end
 
@@ -366,7 +366,7 @@ describe 'Hierarchical groups' do
 
     it 'refuses a combined distinct id with a blank company or user on events' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
       {
         '$company:|$user:u' => 'company', '$company: |$user:u' => 'company', '$company:|$user:' => 'company',
@@ -384,7 +384,7 @@ describe 'Hierarchical groups' do
 
     it 'refuses an identity whose combined distinct id has a blank company or user on events' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
       {
         '$company:|$user:u' => 'company', '$company: |$user:u' => 'company', '$company:|$user:' => 'company',
@@ -404,7 +404,7 @@ describe 'Hierarchical groups' do
 
     it 'refuses an identity whose combined distinct id names a different user or company on events' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
       {
         identity(distinct_id: '$company:acme|$user:old', user_id: 'new', company_id: 'acme') =>
@@ -478,7 +478,7 @@ describe 'Hierarchical groups' do
 
     it 'never refuses a raw distinct id' do
       tracker = Mixpanel::Tracker.new(token, credentials: @credentials, hierarchical_groups: true) do |type, message|
-        @log << [type, JSON.load(message)]
+        @log << [type, JSON.parse(message)]
       end
 
       @hg.track('user_123', 'Signup')
@@ -1308,18 +1308,18 @@ describe 'Hierarchical groups' do
       end
       without_distinct_id = proc do |log|
         log.map do |_, message|
-          JSON.load(message)['data'].reject { |key, _| %w[$distinct_id $group_key $group_id $company_id].include?(key) }
+          JSON.parse(message)['data'].reject { |key, _| %w[$distinct_id $group_key $group_id $company_id].include?(key) }
         end
       end
 
       legacy = capture(false, &calls)
       expect(legacy.map(&:first)).to eq([:profile_update] * 6)
-      legacy.each { |_, message| expect(JSON.load(message)['data']['$distinct_id']).to eq(id) }
+      legacy.each { |_, message| expect(JSON.parse(message)['data']['$distinct_id']).to eq(id) }
 
       hierarchical = capture(true, &calls)
       expect(hierarchical.map(&:first)).to eq([:group_update] * 6)
       hierarchical.each do |_, message|
-        data = JSON.load(message)['data']
+        data = JSON.parse(message)['data']
         expect(data['$group_key']).to eq('$user_id')
         expect(data['$group_id']).to eq('user_123')
         expect(data['$company_id']).to eq('acme')
@@ -1330,7 +1330,7 @@ describe 'Hierarchical groups' do
     it 'sends a plain distinct id to /engage, which a hierarchical groups tracker refuses' do
       legacy = capture(false) { |tracker| tracker.people.set('user_123', {'plan' => 'pro'}) }
       expect(legacy.map(&:first)).to eq([:profile_update])
-      expect(JSON.load(legacy.first[1])['data']['$distinct_id']).to eq('user_123')
+      expect(JSON.parse(legacy.first[1])['data']['$distinct_id']).to eq('user_123')
 
       expect { capture(true) { |tracker| tracker.people.set('user_123', {'plan' => 'pro'}) } }
         .to raise_error(Mixpanel::InvalidIdentityError)
@@ -1346,7 +1346,7 @@ describe 'Hierarchical groups' do
         tracker.groups.set('company', 'acme', {'plan' => 'pro'})
       end
 
-      messages = log.map { |type, message| [type, JSON.load(message)['data']] }
+      messages = log.map { |type, message| [type, JSON.parse(message)['data']] }
       expect(messages.map(&:first)).to eq([:profile_update] * 5 + [:group_update])
       expect(messages[0][1]['$add']).to eq('logins' => 1)
       expect(messages[1][1]['$add']).to eq('logins' => 1)

@@ -9,7 +9,7 @@ describe Mixpanel::Groups do
 
     @log = []
     @groups = Mixpanel::Groups.new('TEST TOKEN') do |type, message|
-      @log << [type, JSON.load(message)]
+      @log << [type, JSON.parse(message)]
     end
   end
 

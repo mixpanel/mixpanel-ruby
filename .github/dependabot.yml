@@ -2,12 +2,24 @@ version: 2
 updates:
   - package-ecosystem: "bundler"
     directory: "/"
+    commit-message:
+      prefix: "chore"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 30
+  - package-ecosystem: "bundler"
+    directory: "/openfeature-provider"
+    commit-message:
+      prefix: "chore"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 30
   - package-ecosystem: "github-actions"
     directory: "/"
+    commit-message:
+      prefix: "chore"
     schedule:
       interval: "weekly"
     cooldown:

@@ -50,7 +50,7 @@ class OutOfProcessExample
           mixpanel_consumer = Mixpanel::BufferedConsumer.new
           begin
             $stdin.each_line do |line|
-              message = JSON.load(line)
+              message = JSON.parse(line)
               type, content = message
               mixpanel_consumer.send!(type, content)
             end
