@@ -15,9 +15,13 @@ module Mixpanel
   # is missing or out of date. Don't set verify_mode to
   # OpenSSL::SSL::VERIFY_NONE: that turns certificate checks off.
   #
-  # To use a different CA bundle for every OpenSSL connection in the
-  # process, feature flag requests included, set the SSL_CERT_FILE or
-  # SSL_CERT_DIR environment variable.
+  # To change the default CA certificates for every OpenSSL connection
+  # in the process, feature flag requests included, set SSL_CERT_FILE
+  # (and SSL_CERT_DIR if needed) in the environment before Ruby starts.
+  # Ruby reads them once when openssl is loaded, so setting ENV from the
+  # app, for example in a Rails initializer, has no effect. CAs in
+  # OpenSSL's default certificate directory (the system CA store on
+  # Debian and Ubuntu) stay trusted unless SSL_CERT_DIR is changed too.
   #
   # To configure only the Consumer and BufferedConsumer connections,
   # for example to use a specific bundle or install a proxy, pass a
